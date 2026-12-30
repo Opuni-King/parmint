@@ -1,0 +1,9 @@
+{
+  "name": "@parmint/sdk",
+  "version": "0.1.0",
+  "description": "Parmint JavaScript SDK: payments API client with idempotency and webhook verification",
+  "type": "module",
+  "license": "MIT",
+  "exports": "./src/index.js",
+  "engines": { "node": ">=20" }
+}

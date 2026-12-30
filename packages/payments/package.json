@@ -1,0 +1,9 @@
+{
+  "name": "@parmint/payments",
+  "version": "0.1.0",
+  "description": "Parmint payments core: payment intents, invoices, idempotency, signed webhooks, reconciliation",
+  "type": "module",
+  "license": "MIT",
+  "exports": "./src/index.js",
+  "engines": { "node": ">=20" }
+}

@@ -1,0 +1,11 @@
+{
+  "name": "@parmint/compliance",
+  "version": "0.1.0",
+  "description": "Parmint compliance hooks: allow/block lists, limits, freeze checks, screening interface, audit log",
+  "type": "module",
+  "license": "MIT",
+  "main": "src/index.js",
+  "exports": { ".": "./src/index.js" },
+  "scripts": { "test": "node --test test" },
+  "engines": { "node": ">=20" }
+}

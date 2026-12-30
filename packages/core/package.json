@@ -1,0 +1,1 @@
+{"description":"Parmint stablecoin core ledger (JS mirror of Stablecoin.sol) — testnet/research only","engines":{"node":">=20"},"exports":{".":"./src/index.js"},"license":"MIT","main":"src/index.js","name":"@parmint/core","scripts":{"test":"node --test test"},"type":"module","version":"0.1.0"}

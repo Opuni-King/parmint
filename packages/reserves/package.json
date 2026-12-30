@@ -1,0 +1,11 @@
+{
+  "name": "@parmint/reserves",
+  "version": "0.1.0",
+  "description": "Parmint proof of reserves: Merkle sum-tree liabilities, inclusion proofs, coverage checks, attestations",
+  "type": "module",
+  "license": "MIT",
+  "main": "src/index.js",
+  "exports": { ".": "./src/index.js" },
+  "scripts": { "test": "node --test test" },
+  "engines": { "node": ">=20" }
+}

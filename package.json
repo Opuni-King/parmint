@@ -1,0 +1,13 @@
+{
+  "name": "parmint",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Parmint — open-source stablecoin infrastructure: issuance, payments, proof of reserves, compliance hooks",
+  "type": "module",
+  "license": "MIT",
+  "workspaces": ["apps/*", "packages/*"],
+  "scripts": {
+    "test": "node --test packages/core/test packages/payments/test packages/reserves/test packages/compliance/test apps/api/test"
+  },
+  "engines": { "node": ">=20" }
+}

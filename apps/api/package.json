@@ -1,0 +1,10 @@
+{
+  "name": "@parmint/api",
+  "version": "0.1.0",
+  "description": "Parmint payments API (dependency-free node:http, in-memory store)",
+  "type": "module",
+  "license": "MIT",
+  "exports": "./src/app.js",
+  "scripts": { "start": "node src/server.js" },
+  "engines": { "node": ">=20" }
+}
