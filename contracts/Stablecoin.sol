@@ -177,6 +177,9 @@ contract Stablecoin {
     function approve(address spender, uint256 value) external whenNotPaused returns (bool) {
         if (spender == address(0)) revert ZeroAddress();
         if (isFrozen[msg.sender]) revert AccountIsFrozen(msg.sender);
+        // A frozen spender must not gain new spending power. Revoking an
+        // existing allowance (value == 0) stays allowed.
+        if (value != 0 && isFrozen[spender]) revert AccountIsFrozen(spender);
         allowance[msg.sender][spender] = value;
         emit Approval(msg.sender, spender, value);
         return true;
@@ -188,6 +191,9 @@ contract Stablecoin {
         whenNotPaused
         returns (bool)
     {
+        // The spender is an actor too: freezing must stop it moving funds
+        // under a pre-existing allowance, not only freeze sender/recipient.
+        if (isFrozen[msg.sender]) revert AccountIsFrozen(msg.sender);
         uint256 allowed = allowance[from][msg.sender];
         if (allowed < value) revert InsufficientAllowance(allowed, value);
         // Infinite approval (type(uint256).max) is not decremented, per convention.

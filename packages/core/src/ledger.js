@@ -167,6 +167,8 @@ export class StablecoinLedger {
     requireAddress(spender, 'spender');
     requireAmount(value, { allowZero: true });
     this.#requireNotFrozen(caller);
+    // A frozen spender must not gain new spending power; revoking (0) is allowed.
+    if (value !== 0n) this.#requireNotFrozen(spender);
     this.#allowances.set(`${caller}\0${spender}`, value);
     this.#emit('Approval', { owner: caller, spender, value });
     return true;
@@ -175,14 +177,17 @@ export class StablecoinLedger {
   transferFrom(caller, from, to, value) {
     this.#whenNotPaused();
     requireAmount(value, { allowZero: true });
+    // The spender is an actor too: freezing must stop it moving funds
+    // under a pre-existing allowance, not only freeze sender/recipient.
+    this.#requireNotFrozen(caller);
     const allowed = this.allowance(from, caller);
     if (allowed < value) {
       throw new LedgerError('InsufficientAllowance', `allowed ${allowed}, need ${value}`);
     }
+    this.#transfer(from, to, value);
     if (allowed !== MAX_UINT256) {
       this.#allowances.set(`${from}\0${caller}`, allowed - value);
     }
-    this.#transfer(from, to, value);
     return true;
   }
 

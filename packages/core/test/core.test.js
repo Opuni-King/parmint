@@ -140,3 +140,23 @@ test('invariant: sum of balances always equals totalSupply', () => {
   const sum = l.balances().reduce((a, b) => a + b.balance, 0n);
   assert.equal(sum, l.totalSupply);
 });
+
+test('frozen spender: cannot use pre-existing allowance or gain new allowance', () => {
+  const l = fresh();
+  l.mint(MINTER, ALICE, 1000n);
+  l.approve(ALICE, BOB, 300n);
+  l.freeze(OWNER, BOB);
+  // Pre-existing allowance must not let a frozen spender move funds.
+  assert.equal(code(() => l.transferFrom(BOB, ALICE, BOB, 100n)), 'AccountIsFrozen');
+  assert.equal(l.allowance(ALICE, BOB), 300n); // unchanged after revert
+  assert.equal(l.balanceOf(ALICE), 1000n);
+  // No new allowance for a frozen spender, but revocation stays allowed.
+  assert.equal(code(() => l.approve(ALICE, BOB, 500n)), 'AccountIsFrozen');
+  l.approve(ALICE, BOB, 0n);
+  assert.equal(l.allowance(ALICE, BOB), 0n);
+  // After unfreeze the normal path works again.
+  l.unfreeze(OWNER, BOB);
+  l.approve(ALICE, BOB, 50n);
+  l.transferFrom(BOB, ALICE, BOB, 50n);
+  assert.equal(l.balanceOf(BOB), 50n);
+});
