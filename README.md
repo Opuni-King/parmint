@@ -69,11 +69,16 @@ and every module ships with tests. See
 
 ## Quickstart
 
-Requires Node.js ≥ 20. No dependencies to install for the core packages.
+Requires Node.js ≥ 20. Runtime packages are dependency-free; the single
+devDependency is the pinned Solidity compiler (`solc` 0.8.26) used by the
+contract tests and CI. See [docs/GETTING-STARTED.md](docs/GETTING-STARTED.md)
+and [docs/EXAMPLES.md](docs/EXAMPLES.md).
 
 ```bash
-# run the test suites
-npm test
+npm ci                          # exact lockfile install
+npm test                        # JS suites + contract compile/ABI tests
+npm run compile:contracts       # compile contracts (0 errors, 0 warnings)
+npm run check                   # tests + strict compile, as CI runs them
 
 # proof of reserves in ~10 lines
 node --input-type=module -e "
@@ -129,7 +134,9 @@ shouldn't be any).
 
 - [x] Day 1 — contracts + core ledger, payments API/SDK skeleton,
       reserves/compliance packages, tests, public repo
-- [ ] Day 2 — settlement watcher (mock RPC), CLI, demo, examples, docs
+- [x] Day 2 (2026-12-31) — settlement watcher (mock RPC, reorg-aware), CLI,
+      demo, examples, docs; contract compilation wired into tests + CI with
+      pinned solc 0.8.26 (compile/ABI tests, warnings fail in CI)
 - [ ] Day 3 — hardening, property tests, v0.1.0 release
 - [ ] Later — EIP-712 permit, multi-chain adapters, reserve attestation
       registry contract, formal verification of core invariants

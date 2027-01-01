@@ -1,0 +1,1 @@
+{"bin":{"parmint":"src/cli.js"},"description":"Parmint command-line interface: demo, invoices, payment intents, proof of reserves, compliance checks (testnet/research, dependency-free)","engines":{"node":">=20"},"exports":"./src/cli.js","license":"MIT","name":"@parmint/cli","scripts":{"start":"node src/cli.js","test":"node --test test"},"type":"module","version":"0.1.0"}

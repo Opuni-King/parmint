@@ -8,3 +8,4 @@ export { createInvoice, payInvoice, voidInvoice, isOverdue } from './invoices.js
 export { IdempotencyStore, fingerprint, stableStringify } from './idempotency.js';
 export { signWebhook, verifyWebhook, DEFAULT_TOLERANCE_SECONDS } from './webhooks.js';
 export { reconcile } from './reconciliation.js';
+export { SettlementWatcher, DEFAULT_CONFIRMATIONS, WATCHER_STATUSES } from './settlement.js';

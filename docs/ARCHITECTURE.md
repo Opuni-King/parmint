@@ -94,10 +94,29 @@ hash-chained audit log.
 - Testnets only until independent audit + legal review. No yield claims,
   ever: reserves backing a payment stablecoin are not an investment product.
 
-## Testing
+## Testing and CI
 
-`npm test` from the repo root runs every package suite with `node:test`.
+After `npm ci` (exact lockfile; the only devDependency is the pinned
+`solc` 0.8.26 compiler), `npm test` from the repo root runs every package
+suite with `node:test`, plus `contracts/test`: compile/ABI/source-regression
+tests that compile both Solidity contracts via standard JSON (optimiser 200
+runs, `evmVersion: cancun`, pinned in `scripts/compile-contracts.js`) and
+assert the public interface, bytecode size limits, and safety guards such as
+the frozen-spender checks. `npm run compile:contracts` reports the same
+compile standalone; `npm run check` runs tests plus a strict
+(warnings-fail) compile. GitHub Actions (`.github/workflows/ci.yml`) runs
+`npm ci`, `npm test`, and the strict compile on every push and pull request,
+with read-only permissions and no secrets; CI never deploys.
+
 Reserves tests include tampered-proof rejection (inflated balance, altered
 sibling hash/sum/position, truncated paths, fake-tree proofs). Compliance
 tests cover list/limit/freeze rules, screening outcomes, fail-closed
 behaviour, and audit-log PII stripping.
+
+Honest limits: compiling is not an audit, and the contract tests do not yet
+execute the Solidity on an EVM — behavioural rules are tested against the
+`packages/core` JS mirror. EVM-level unit/fuzz/invariant tests, static
+analysis, and coverage are the next hardening step (see
+`docs/research/2026-12-31-contract-tooling.md`). Day-2 work in progress adds
+a settlement watcher (mock RPC + reconciliation), a CLI, and a demo app;
+their modules document themselves as they land.

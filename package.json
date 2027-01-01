@@ -2,12 +2,24 @@
   "name": "parmint",
   "private": true,
   "version": "0.1.0",
-  "description": "Parmint — open-source stablecoin infrastructure: issuance, payments, proof of reserves, compliance hooks",
+  "description": "Parmint \u2014 open-source stablecoin infrastructure: issuance, payments, proof of reserves, compliance hooks",
   "type": "module",
   "license": "MIT",
-  "workspaces": ["apps/*", "packages/*"],
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
   "scripts": {
-    "test": "node --test packages/core/test packages/payments/test packages/reserves/test packages/compliance/test apps/api/test"
+    "test": "node --test packages/core/test/*.test.js packages/payments/test/*.test.js packages/reserves/test/*.test.js packages/compliance/test/*.test.js apps/api/test/*.test.js apps/cli/test/*.test.js contracts/test/*.test.js",
+    "compile:contracts": "node scripts/compile-contracts.js",
+    "check": "npm test && npm run compile:contracts -- --strict-warnings",
+    "demo": "node examples/demo/demo.js",
+    "cli": "node apps/cli/src/cli.js"
   },
-  "engines": { "node": ">=20" }
+  "engines": {
+    "node": ">=20"
+  },
+  "devDependencies": {
+    "solc": "0.8.26"
+  }
 }
