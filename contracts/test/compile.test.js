@@ -113,6 +113,22 @@ test('frozen-spender guards stay in approve and transferFrom (regression)', () =
   assert.match(internal, /isFrozen\[to\]/);
 });
 
+test('frozen-minter guard stays in mint; zero liabilities root is refused', () => {
+  const src = source('contracts/Stablecoin.sol');
+  const mint = src.slice(src.indexOf('function mint'), src.indexOf('function burn'));
+  // A frozen minter must not create supply; recipient freeze check stays too.
+  assert.match(mint, /isFrozen\[msg\.sender\]/);
+  assert.match(mint, /isFrozen\[to\]/);
+
+  const attestation = source('contracts/ReserveAttestation.sol');
+  const publish = attestation.slice(
+    attestation.indexOf('function publish'),
+    attestation.indexOf('function attestationCount'),
+  );
+  assert.match(publish, /liabilitiesRoot == bytes32\(0\)/);
+  assert.match(publish, /ZeroLiabilitiesRoot/);
+});
+
 test('sources keep licence, pragma, research warnings, no dangerous opcodes', () => {
   for (const file of ['contracts/Stablecoin.sol', 'contracts/ReserveAttestation.sol']) {
     const src = source(file);

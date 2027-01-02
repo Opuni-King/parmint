@@ -137,8 +137,12 @@ contract Stablecoin {
     // ------------------------------------------------------------ mint / burn
     /// @notice Mint new tokens to `to`. Caller must be a minter.
     /// @dev Issuer must have received matching reserve funds first.
+    ///      A frozen minter cannot mint: the caller is an actor too, the
+    ///      same principle as the frozen-spender check in transferFrom
+    ///      (production issuers check both caller and recipient).
     function mint(address to, uint256 value) external whenNotPaused {
         if (!isMinter[msg.sender]) revert NotMinter();
+        if (isFrozen[msg.sender]) revert AccountIsFrozen(msg.sender);
         if (to == address(0)) revert ZeroAddress();
         if (value == 0) revert ZeroAmount();
         if (isFrozen[to]) revert AccountIsFrozen(to);

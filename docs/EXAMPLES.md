@@ -56,10 +56,35 @@ const { decision, reasons } = await engine.evaluate({
 The bundled screening provider is a deterministic stub for tests, not
 sanctions or AML screening. See [COMPLIANCE.md](COMPLIANCE.md).
 
-## Day-2 additions
+## End-to-end demo
 
-A settlement watcher (mock RPC feeding reconciliation), a CLI, and a
-demo/example app are being added on day 2 (2026-12-31) by the engineering
-team. Their runnable examples live with those components (`examples/` and
-their READMEs) so the commands always match the shipped code; this page
-links them once they land rather than guessing at APIs in advance.
+```bash
+npm run demo        # or: node examples/demo/demo.js
+```
+
+Compliance check → mint → invoice → payment intent → simulated settlement
+→ pay → proof of reserves → webhook sign/verify → reconciliation →
+frozen-account block, using the real packages, with assertions at every
+step. No network, no chain, no real funds. Details:
+[`../examples/demo/README.md`](../examples/demo/README.md).
+
+## CLI
+
+```bash
+npm run cli -- --help
+npm run cli -- demo
+npm run cli -- reserves verify --account acct-a:100.00 --account acct-b:250.50 --reserves 400.00 --prove acct-a
+npm run cli -- compliance check --account acct-a --amount 500.00 --per-tx 1000.00
+```
+
+Invoices, intents, ledger scenario, and webhook verification are also
+available; mutating commands accept `--idempotency-key`, and `--json`
+gives machine-readable output. Full reference:
+[`../apps/cli/README.md`](../apps/cli/README.md).
+
+## Settlement watcher
+
+`SettlementWatcher` in `packages/payments` polls an injected RPC adapter
+(a mock in tests) and settles intents after a configurable confirmation
+depth, with reorg rollback. Adapter shape and behaviour:
+[`../packages/payments/README.md`](../packages/payments/README.md).

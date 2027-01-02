@@ -44,16 +44,20 @@ review, reserve banking partners, and an independent audit first.
 | `packages/payments` | Payment intents, invoices, webhooks, reconciliation |
 | `packages/sdk` | Client SDK for the payments API |
 | `apps/api` | Idempotent REST API over payments/core |
+| `apps/cli` | Dependency-free CLI (`npm run cli -- --help`) |
+| `examples/demo` | Self-checking end-to-end demo (`npm run demo`) |
 | `packages/reserves` | Merkle sum-tree proof of reserves + attestations |
 | `packages/compliance` | Lists, limits, freeze rules, screening interface, audit log |
 | `scripts/` | Repo tooling (contract compilation) |
 | `docs/` | Architecture, compliance notes, dated research |
 
-Day-2 additions being built alongside this guide: a settlement watcher
-(mock RPC + reconciliation), a CLI, and a demo/example app. Their exact
-commands and APIs are documented with those components as they land; see
-[EXAMPLES.md](EXAMPLES.md) for what can be run today and
-[ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit.
+The fastest way to see the pieces fit together is `npm run demo`
+(compliance → mint → invoice → intent → settle → pay → proof of reserves →
+webhook → reconciliation), then `npm run cli -- --help` to drive the same
+packages by hand. See [EXAMPLES.md](EXAMPLES.md) for runnable snippets and
+[ARCHITECTURE.md](ARCHITECTURE.md) for how the pieces fit. Release history
+is in [../CHANGELOG.md](../CHANGELOG.md); v0.1.0 notes are in
+[RELEASE-v0.1.0.md](RELEASE-v0.1.0.md).
 
 ## Reading order
 
@@ -61,4 +65,5 @@ commands and APIs are documented with those components as they land; see
 2. [ARCHITECTURE.md](ARCHITECTURE.md) — modules, flows, invariants
 3. [COMPLIANCE.md](COMPLIANCE.md) — compliance hooks and their limits
 4. [../contracts/README.md](../contracts/README.md) — contracts and compile flow
-5. `docs/research/` — dated, sourced research notes behind design choices
+5. [RELEASE-v0.1.0.md](RELEASE-v0.1.0.md) and [../CHANGELOG.md](../CHANGELOG.md) — what shipped, and its limits
+6. `docs/research/` — dated, sourced research notes behind design choices

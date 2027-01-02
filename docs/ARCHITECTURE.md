@@ -11,11 +11,13 @@ custody real funds.
 |---|---|
 | `contracts/` | ERC-20 token with mint/burn roles, per-account freeze, global pause. Testnet only. |
 | `packages/core` | JS ledger mirror: accounts, balances, mint/redeem/transfer, freeze/pause. The off-chain source of truth the API and reconciliation read from. |
-| `packages/payments` | Payment intents, invoices, webhook signing, reconciliation between ledger, chain, and bank/reserve records. |
+| `packages/payments` | Payment intents, invoices, webhook signing, reconciliation, and a reorg-aware settlement watcher over an injected RPC adapter. |
 | `packages/sdk` | Client SDK for the payments API. |
 | `apps/api` | Idempotent REST API over payments/core. Every mutating call requires an idempotency key. |
 | `packages/reserves` | Proof of reserves: Merkle sum-tree liabilities, inclusion proofs, coverage checks, attestations. |
 | `packages/compliance` | Rules engine (lists, limits, freeze), screening-provider interface, hash-chained audit log. |
+| `apps/cli` | Dependency-free CLI over the in-process packages: demo, invoices, intents, reserves, compliance, webhook verification. |
+| `examples/demo` | Self-checking end-to-end demo of the full loop (`npm run demo`). |
 
 ## Money representation
 
@@ -117,6 +119,7 @@ Honest limits: compiling is not an audit, and the contract tests do not yet
 execute the Solidity on an EVM — behavioural rules are tested against the
 `packages/core` JS mirror. EVM-level unit/fuzz/invariant tests, static
 analysis, and coverage are the next hardening step (see
-`docs/research/2026-12-31-contract-tooling.md`). Day-2 work in progress adds
-a settlement watcher (mock RPC + reconciliation), a CLI, and a demo app;
-their modules document themselves as they land.
+`docs/research/2026-12-31-contract-tooling.md`). Day 2 added the settlement
+watcher (injected RPC adapter, mock in tests, reorg-aware), the CLI, and
+the demo; day 3 added hardening/property tests and the v0.1.0 release
+documentation. See `CHANGELOG.md`.
