@@ -10,7 +10,7 @@
     "packages/*"
   ],
   "scripts": {
-    "test": "node --test packages/core/test/*.test.js packages/payments/test/*.test.js packages/reserves/test/*.test.js packages/compliance/test/*.test.js apps/api/test/*.test.js apps/cli/test/*.test.js contracts/test/*.test.js",
+    "test": "node --test packages/core/test/*.test.js packages/payments/test/*.test.js packages/reserves/test/*.test.js packages/compliance/test/*.test.js packages/sdk/test/*.test.js apps/api/test/*.test.js apps/cli/test/*.test.js contracts/test/*.test.js",
     "compile:contracts": "node scripts/compile-contracts.js",
     "check": "npm test && npm run compile:contracts -- --strict-warnings",
     "demo": "node examples/demo/demo.js",

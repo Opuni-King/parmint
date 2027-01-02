@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { PaymentError, invalid } from './errors.js';
 import { normalizeAmount } from './amounts.js';
+import { validateId, validateMetadata, validateNow, validateOptionalText } from './validation.js';
 
 // Payment intent lifecycle:
 //   created -> pending -> settled | expired | failed
@@ -30,19 +31,15 @@ export function validatePaymentParams(params) {
   if (typeof recipient !== 'string' || recipient.length < 3 || recipient.length > 128 || /\s/.test(recipient)) {
     throw invalid('recipient must be a non-empty address string without whitespace');
   }
-  if (description !== undefined && (typeof description !== 'string' || description.length > 500)) {
-    throw invalid('description must be a string of at most 500 characters');
-  }
-  if (reference !== undefined && (typeof reference !== 'string' || reference.length > 128)) {
-    throw invalid('reference must be a string of at most 128 characters');
-  }
-  if (metadata !== undefined && (typeof metadata !== 'object' || metadata === null || Array.isArray(metadata))) {
-    throw invalid('metadata must be an object');
-  }
-  return { amount: normalizedAmount, asset, chain, recipient, description, reference, metadata };
+  validateOptionalText(description, 'description', 500);
+  validateOptionalText(reference, 'reference', 128, { allowEmpty: false });
+  const cleanMetadata = validateMetadata(metadata);
+  return { amount: normalizedAmount, asset, chain, recipient, description, reference, metadata: cleanMetadata };
 }
 
 export function createPaymentIntent(params, { now = new Date(), id = `pi_${randomUUID()}`, expiresInSeconds = 3600 } = {}) {
+  validateNow(now);
+  validateId(id);
   const v = validatePaymentParams(params);
   if (!Number.isInteger(expiresInSeconds) || expiresInSeconds <= 0 || expiresInSeconds > 7 * 24 * 3600) {
     throw invalid('expiresInSeconds must be an integer between 1 and 604800');
@@ -58,7 +55,7 @@ export function createPaymentIntent(params, { now = new Date(), id = `pi_${rando
     recipient: v.recipient,
     ...(v.description !== undefined ? { description: v.description } : {}),
     ...(v.reference !== undefined ? { reference: v.reference } : {}),
-    metadata: Object.freeze({ ...(v.metadata ?? {}) }),
+    metadata: v.metadata,
     createdAt,
     expiresAt: new Date(now.getTime() + expiresInSeconds * 1000).toISOString(),
     settledAt: null,
@@ -68,6 +65,12 @@ export function createPaymentIntent(params, { now = new Date(), id = `pi_${rando
 }
 
 export function transitionIntent(intent, event, { now = new Date(), failureReason } = {}) {
+  validateNow(now);
+  validateOptionalText(failureReason, 'failureReason', 500);
+  if (!intent || typeof intent !== 'object' || !INTENT_STATUSES.includes(intent.status)
+      || !Array.isArray(intent.history) || Number.isNaN(Date.parse(intent.expiresAt))) {
+    throw invalid('intent must be a payment intent created by createPaymentIntent');
+  }
   const next = TRANSITIONS[intent.status]?.[event];
   if (!next) {
     throw new PaymentError('invalid_transition', `cannot apply "${event}" to a ${intent.status} payment intent`);
@@ -91,6 +94,10 @@ export function transitionIntent(intent, event, { now = new Date(), failureReaso
 // Convenience: if a non-terminal intent is past expiry, return its expired
 // form; otherwise return it unchanged.
 export function expireIfDue(intent, now = new Date()) {
+  validateNow(now);
+  if (!intent || typeof intent !== 'object' || !INTENT_STATUSES.includes(intent.status)) {
+    throw invalid('intent must be a payment intent created by createPaymentIntent');
+  }
   if (!TERMINAL_STATUSES.has(intent.status) && now.getTime() >= Date.parse(intent.expiresAt)) {
     return transitionIntent(intent, 'expire', { now });
   }
