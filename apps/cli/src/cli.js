@@ -14,7 +14,8 @@
 // idempotency records persist to that JSON file (never secrets). The demo
 // and ledger scenario are always self-contained and persist nothing.
 
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { dirname, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
@@ -62,8 +63,8 @@ Commands:
 
 Global options:
   --json                      Machine-readable JSON output (stdout)
-  --state <file>              Persist invoices/intents/idempotency to a JSON
-                              file (default: in-memory, lost on exit)
+  --state <file>              invoice/intent only: persist invoices/intents/
+                              idempotency to a JSON file (default: in-memory)
   --help, -h                  Show this help (or per-command help)
   --version                   Print version
 
@@ -91,7 +92,7 @@ Runs the self-contained end-to-end scenario from examples/demo. Persists nothing
          [--description <text>] [--due-at <ISO timestamp>] [--idempotency-key <key>]
   list
   show <id>
-  pay <id> --intent <intent-id>
+  pay <id> --intent <intent-id> [--idempotency-key <key>]
 Add --state <file> to persist across invocations, --json for JSON output.`,
   intent: `Usage: parmint intent <create|list|show|settle> [options]
   create --amount <decimal> --asset <PUSD> --chain <slug> --recipient <address>
@@ -99,7 +100,8 @@ Add --state <file> to persist across invocations, --json for JSON output.`,
          [--idempotency-key <key>]
   list
   show <id>
-  settle <id>    Simulated settlement for testnet/research; no chain is contacted.
+  settle <id> [--idempotency-key <key>]
+                 Simulated settlement for testnet/research; no chain is contacted.
 Add --state <file> to persist across invocations, --json for JSON output.`,
   reserves: `Usage: parmint reserves verify --account <id:decimal> [--account ...]
          --reserves <decimal> [--prove <account-id>] [--json]
@@ -171,7 +173,13 @@ function rejectUnknownFlags(flags, allowed, usage) {
   }
 }
 
-const GLOBAL_FLAGS = ['json', 'help', 'version', 'state'];
+function rejectExtra(positional, usage, max = 0) {
+  if (positional.length > max) {
+    throw new UsageError(`unexpected argument: ${positional[max]}\n${usage}`);
+  }
+}
+
+const GLOBAL_FLAGS = ['json', 'help', 'version'];
 const allowed = (...names) => new Set([...GLOBAL_FLAGS, ...names]);
 
 // -------------------------------------------------------------------- state
@@ -184,6 +192,9 @@ function loadState(statePath) {
   if (!statePath) return emptyState();
   const path = resolve(statePath);
   if (!existsSync(path)) return emptyState();
+  if (statSync(path).size > 10 * 1024 * 1024) {
+    throw new Error(`state file ${path} is too large (max 10 MiB)`);
+  }
   let parsed;
   try {
     parsed = JSON.parse(readFileSync(path, 'utf8'));
@@ -195,6 +206,22 @@ function loadState(statePath) {
       || typeof parsed.idempotency !== 'object' || parsed.idempotency === null) {
     throw new Error(`state file ${path} has an unrecognised shape (expected version 1)`);
   }
+  const isRecord = (x) => x && typeof x === 'object' && !Array.isArray(x)
+    && typeof x.id === 'string' && typeof x.status === 'string'
+    && typeof x.amount === 'string' && typeof x.asset === 'string';
+  const ids = new Set();
+  for (const record of [...parsed.invoices, ...parsed.intents]) {
+    if (!isRecord(record) || ids.has(record.id)) {
+      throw new Error(`state file ${path} has an unrecognised shape (expected version 1)`);
+    }
+    ids.add(record.id);
+  }
+  for (const entry of Object.values(parsed.idempotency)) {
+    if (!entry || typeof entry !== 'object' || typeof entry.fingerprint !== 'string'
+        || !entry.result || typeof entry.result !== 'object') {
+      throw new Error(`state file ${path} has an unrecognised shape (expected version 1)`);
+    }
+  }
   return parsed;
 }
 
@@ -202,9 +229,15 @@ function saveState(statePath, state) {
   if (!statePath) return;
   const path = resolve(statePath);
   mkdirSync(dirname(path), { recursive: true });
-  const tmp = `${path}.tmp-${process.pid}`;
-  writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600 });
-  renameSync(tmp, path); // atomic replace; a crash never leaves half a file
+  const tmp = `${path}.tmp-${process.pid}-${randomUUID()}`;
+  try {
+    // 'wx': never follow a pre-planted symlink at the temp path.
+    writeFileSync(tmp, `${JSON.stringify(state, null, 2)}\n`, { mode: 0o600, flag: 'wx' });
+    renameSync(tmp, path); // atomic replace; a crash never leaves half a file
+  } catch (err) {
+    try { unlinkSync(tmp); } catch { /* temp may not exist */ }
+    throw err;
+  }
 }
 
 // Idempotent create: same key + same request replays the stored result;
@@ -279,7 +312,8 @@ function describeIntent(intent) {
 
 // ----------------------------------------------------------------- commands
 
-async function cmdDemo(io, flags) {
+async function cmdDemo(io, positional, flags) {
+  rejectExtra(positional, COMMAND_HELP.demo);
   rejectUnknownFlags(flags, allowed(), COMMAND_HELP.demo);
   if (flags.json) {
     const summary = await runDemo({ log: () => {}, now: io.now() });
@@ -297,7 +331,8 @@ function cmdInvoice(io, sub, positional, flags) {
   const now = io.now();
 
   if (sub === 'create') {
-    rejectUnknownFlags(flags, allowed('amount', 'asset', 'customer', 'description', 'due-at', 'idempotency-key'), usage);
+    rejectUnknownFlags(flags, allowed('state', 'amount', 'asset', 'customer', 'description', 'due-at', 'idempotency-key'), usage);
+    rejectExtra(positional, usage);
     requireFlags(flags, ['amount', 'asset', 'customer'], usage);
     const params = {
       amount: flags.amount, asset: flags.asset, customer: flags.customer,
@@ -319,7 +354,8 @@ function cmdInvoice(io, sub, positional, flags) {
   }
 
   if (sub === 'list') {
-    rejectUnknownFlags(flags, allowed(), usage);
+    rejectUnknownFlags(flags, allowed('state'), usage);
+    rejectExtra(positional, usage);
     emit(io, flags.json, state.invoices,
       state.invoices.length
         ? state.invoices.flatMap((inv) => describeInvoice(inv))
@@ -329,7 +365,9 @@ function cmdInvoice(io, sub, positional, flags) {
   }
 
   if (sub === 'show' || sub === 'pay') {
-    rejectUnknownFlags(flags, allowed('intent'), usage);
+    rejectUnknownFlags(flags,
+      sub === 'pay' ? allowed('state', 'intent', 'idempotency-key') : allowed('state'), usage);
+    rejectExtra(positional, usage, 1);
     const [id] = positional;
     if (!id) throw new UsageError(`invoice ${sub} requires an invoice id\n${usage}`);
     const idx = state.invoices.findIndex((inv) => inv.id === id);
@@ -341,10 +379,20 @@ function cmdInvoice(io, sub, positional, flags) {
     requireFlags(flags, ['intent'], usage);
     const intent = state.intents.find((i) => i.id === flags.intent);
     if (!intent) throw new Error(`payment intent not found: ${flags.intent}`);
-    const paid = payInvoice(state.invoices[idx], intent, { now });
-    state.invoices[idx] = paid;
+    const { value: paid, replayed } = idempotentCreate(
+      state, 'invoice pay', flags['idempotency-key'],
+      { invoiceId: id, intentId: flags.intent },
+      () => {
+        const result = payInvoice(state.invoices[idx], intent, { now });
+        state.invoices[idx] = result;
+        return result;
+      },
+    );
     saveState(flags.state, state);
-    emit(io, flags.json, paid, describeInvoice(paid));
+    if (replayed) io.err('note: idempotent replay — original payment returned, nothing changed\n');
+    emit(io, flags.json,
+      replayed ? { ...paid, idempotentReplayed: true } : paid,
+      describeInvoice(paid));
     stateNote(io, flags);
     return EXIT.ok;
   }
@@ -359,8 +407,9 @@ function cmdIntent(io, sub, positional, flags) {
 
   if (sub === 'create') {
     rejectUnknownFlags(flags,
-      allowed('amount', 'asset', 'chain', 'recipient', 'description', 'reference',
+      allowed('state', 'amount', 'asset', 'chain', 'recipient', 'description', 'reference',
         'expires-in-seconds', 'idempotency-key'), usage);
+    rejectExtra(positional, usage);
     requireFlags(flags, ['amount', 'asset', 'chain', 'recipient'], usage);
     const params = {
       amount: flags.amount, asset: flags.asset, chain: flags.chain, recipient: flags.recipient,
@@ -392,7 +441,8 @@ function cmdIntent(io, sub, positional, flags) {
   }
 
   if (sub === 'list') {
-    rejectUnknownFlags(flags, allowed(), usage);
+    rejectUnknownFlags(flags, allowed('state'), usage);
+    rejectExtra(positional, usage);
     state.intents = state.intents.map((i) => expireIfDue(i, now));
     emit(io, flags.json, state.intents,
       state.intents.length
@@ -403,18 +453,36 @@ function cmdIntent(io, sub, positional, flags) {
   }
 
   if (sub === 'show' || sub === 'settle') {
-    rejectUnknownFlags(flags, allowed(), usage);
+    rejectUnknownFlags(flags,
+      sub === 'settle' ? allowed('state', 'idempotency-key') : allowed('state'), usage);
+    rejectExtra(positional, usage, 1);
     const [id] = positional;
     if (!id) throw new UsageError(`intent ${sub} requires an intent id\n${usage}`);
     const idx = state.intents.findIndex((i) => i.id === id);
     if (idx === -1) throw new Error(`payment intent not found: ${id}`);
-    let intent = expireIfDue(state.intents[idx], now);
     if (sub === 'settle') {
-      // Simulated settlement: drive the real state machine, contact no chain.
-      if (intent.status === 'created') intent = transitionIntent(intent, 'submit', { now });
-      intent = transitionIntent(intent, 'settle', { now });
-      io.err('note: simulated settlement (testnet/research) — no chain was contacted\n');
+      const { value: intent, replayed } = idempotentCreate(
+        state, 'intent settle', flags['idempotency-key'], { intentId: id },
+        () => {
+          // Simulated settlement: drive the real state machine, contact no chain.
+          let current = expireIfDue(state.intents[idx], now);
+          if (current.status === 'created') current = transitionIntent(current, 'submit', { now });
+          current = transitionIntent(current, 'settle', { now });
+          state.intents[idx] = current;
+          return current;
+        },
+      );
+      saveState(flags.state, state);
+      io.err(replayed
+        ? 'note: idempotent replay — original settlement returned, nothing changed\n'
+        : 'note: simulated settlement (testnet/research) — no chain was contacted\n');
+      emit(io, flags.json,
+        replayed ? { ...intent, idempotentReplayed: true } : intent,
+        describeIntent(intent));
+      stateNote(io, flags);
+      return EXIT.ok;
     }
+    const intent = expireIfDue(state.intents[idx], now);
     state.intents[idx] = intent;
     saveState(flags.state, state);
     emit(io, flags.json, intent, describeIntent(intent));
@@ -425,10 +493,11 @@ function cmdIntent(io, sub, positional, flags) {
   throw new UsageError(`unknown intent subcommand: ${sub ?? '(none)'}\n${usage}`);
 }
 
-function cmdReserves(io, sub, flags) {
+function cmdReserves(io, sub, positional, flags) {
   const usage = COMMAND_HELP.reserves;
   if (sub !== 'verify') throw new UsageError(`unknown reserves subcommand: ${sub ?? '(none)'}\n${usage}`);
   rejectUnknownFlags(flags, allowed('account', 'reserves', 'prove'), usage);
+  rejectExtra(positional, usage);
   requireFlags(flags, ['account', 'reserves'], usage);
 
   const accounts = flags.account.map((spec) => {
@@ -475,10 +544,11 @@ function cmdReserves(io, sub, flags) {
   return coverage.covered && proofValid !== false ? EXIT.ok : EXIT.error;
 }
 
-function cmdLedger(io, sub, flags) {
+function cmdLedger(io, sub, positional, flags) {
   const usage = COMMAND_HELP.ledger;
   if (sub !== 'scenario') throw new UsageError(`unknown ledger subcommand: ${sub ?? '(none)'}\n${usage}`);
   rejectUnknownFlags(flags, allowed(), usage);
+  rejectExtra(positional, usage);
 
   const ledger = new StablecoinLedger({ owner: 'acct-issuer' });
   ledger.setMinter('acct-issuer', 'acct-issuer', true);
@@ -511,12 +581,13 @@ function cmdLedger(io, sub, flags) {
   return EXIT.ok;
 }
 
-async function cmdCompliance(io, sub, flags) {
+async function cmdCompliance(io, sub, positional, flags) {
   const usage = COMMAND_HELP.compliance;
   if (sub !== 'check') throw new UsageError(`unknown compliance subcommand: ${sub ?? '(none)'}\n${usage}`);
   rejectUnknownFlags(flags,
     allowed('account', 'amount', 'counterparty', 'direction', 'per-tx',
       'daily-limit', 'daily-volume', 'frozen', 'block'), usage);
+  rejectExtra(positional, usage);
   requireFlags(flags, ['account', 'amount'], usage);
   // --account is repeatable for `reserves verify`; here exactly one is wanted.
   if (!Array.isArray(flags.account) || flags.account.length !== 1) {
@@ -551,10 +622,11 @@ async function cmdCompliance(io, sub, flags) {
     : result.decision === 'review' ? EXIT.review : EXIT.block;
 }
 
-function cmdWebhook(io, sub, flags) {
+function cmdWebhook(io, sub, positional, flags) {
   const usage = COMMAND_HELP.webhook;
   if (sub !== 'verify') throw new UsageError(`unknown webhook subcommand: ${sub ?? '(none)'}\n${usage}`);
   rejectUnknownFlags(flags, allowed('body', 'body-file', 'signature', 'tolerance-seconds'), usage);
+  rejectExtra(positional, usage);
   requireFlags(flags, ['signature'], usage);
   if ((flags.body === undefined) === (flags['body-file'] === undefined)) {
     throw new UsageError(`provide exactly one of --body or --body-file\n${usage}`);
@@ -563,9 +635,12 @@ function cmdWebhook(io, sub, flags) {
   if (!secret) {
     throw new Error('PARMINT_WEBHOOK_SECRET is not set (secrets are read from the environment, never flags)');
   }
-  const rawBody = flags.body !== undefined
-    ? flags.body
-    : readFileSync(resolve(flags['body-file']), 'utf8');
+  let rawBody = flags.body;
+  if (rawBody === undefined) {
+    const bodyPath = resolve(flags['body-file']);
+    if (statSync(bodyPath).size > 1024 * 1024) throw new Error('webhook body file too large (max 1 MiB)');
+    rawBody = readFileSync(bodyPath, 'utf8');
+  }
   let toleranceSeconds;
   if (flags['tolerance-seconds'] !== undefined) {
     toleranceSeconds = Number(flags['tolerance-seconds']);
@@ -613,13 +688,13 @@ export async function run(argv, io = {}) {
     }
 
     switch (command) {
-      case 'demo': return await cmdDemo(out, flags);
+      case 'demo': return await cmdDemo(out, [sub, ...rest].filter((x) => x !== undefined), flags);
       case 'invoice': return cmdInvoice(out, sub, rest, flags);
       case 'intent': return cmdIntent(out, sub, rest, flags);
-      case 'reserves': return cmdReserves(out, sub, flags);
-      case 'ledger': return cmdLedger(out, sub, flags);
-      case 'compliance': return await cmdCompliance(out, sub, flags);
-      case 'webhook': return cmdWebhook(out, sub, flags);
+      case 'reserves': return cmdReserves(out, sub, rest, flags);
+      case 'ledger': return cmdLedger(out, sub, rest, flags);
+      case 'compliance': return await cmdCompliance(out, sub, rest, flags);
+      case 'webhook': return cmdWebhook(out, sub, rest, flags);
       default: throw new UsageError(`unknown command: ${command} (run "parmint --help")`);
     }
   } catch (err) {
@@ -635,5 +710,12 @@ export async function run(argv, io = {}) {
 
 const isMain = process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href;
 if (isMain) {
+  // Piping into `head` etc. must exit quietly, not crash with EPIPE.
+  for (const stream of [process.stdout, process.stderr]) {
+    stream.on('error', (err) => {
+      if (err.code === 'EPIPE') process.exit(0);
+      throw err;
+    });
+  }
   process.exitCode = await run(process.argv.slice(2));
 }

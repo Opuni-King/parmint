@@ -42,6 +42,7 @@ contract ReserveAttestation {
     error NotOwner();
     error NotAttestor();
     error ZeroAddress();
+    error ZeroLiabilitiesRoot();
     error NoAttestations();
     error IndexOutOfRange(uint256 index, uint256 count);
 
@@ -82,6 +83,10 @@ contract ReserveAttestation {
         returns (uint256 index)
     {
         if (!isAttestor[msg.sender]) revert NotAttestor();
+        // A zero root commits to nothing (even an empty liabilities tree has
+        // a non-zero domain-separated root off-chain), so publishing one can
+        // only be a mistake or a meaningless claim. Refuse it.
+        if (liabilitiesRoot == bytes32(0)) revert ZeroLiabilitiesRoot();
         index = _attestations.length;
         uint64 ts = uint64(block.timestamp);
         _attestations.push(
@@ -118,6 +123,10 @@ contract ReserveAttestation {
     /// @notice Coverage ratio of the latest attestation, scaled by 1e6
     ///         (1_000_000 == 100% backed). Returns type(uint256).max when
     ///         liabilities are zero (nothing owed = fully covered).
+    /// @dev Checked arithmetic: reverts if reserves > type(uint256).max / 1e6
+    ///      (an absurd value for 6-decimal base units, ~10^71 tokens) rather
+    ///      than returning a wrapped ratio. Fail-closed; a future version
+    ///      should use a 512-bit mulDiv from an audited library instead.
     function latestCoveragePpm() external view returns (uint256) {
         if (_attestations.length == 0) revert NoAttestations();
         Attestation storage a = _attestations[_attestations.length - 1];

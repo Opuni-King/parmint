@@ -35,6 +35,12 @@ const sendError = (res, status, code, message) =>
   sendJson(res, status, { error: { code, message } });
 
 async function readJsonBody(req) {
+  // JSON only: a form/text body must never be reinterpreted as JSON
+  // (content-type confusion is how CSRF-style bypasses start).
+  const contentType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+  if (contentType !== 'application/json') {
+    throw new PaymentError('unsupported_media_type', 'content-type must be application/json');
+  }
   const chunks = [];
   let size = 0;
   for await (const chunk of req) {
@@ -66,9 +72,10 @@ export function createApp({ apiKey, store = new MemoryStore(), idempotency = new
 
   const authorized = (req) => {
     const header = req.headers.authorization ?? '';
-    const bearer = header.startsWith('Bearer ') ? header.slice(7) : null;
-    const presented = bearer ?? req.headers['x-api-key'];
-    return typeof presented === 'string' && constantTimeEqual(presented, apiKey);
+    const match = /^Bearer ([^\s]+)$/i.exec(header);
+    const presented = match ? match[1] : req.headers['x-api-key'];
+    return typeof presented === 'string' && presented.length > 0
+      && constantTimeEqual(presented, apiKey);
   };
 
   return async function handler(req, res) {
@@ -109,7 +116,13 @@ export function createApp({ apiKey, store = new MemoryStore(), idempotency = new
       const intentMatch = path.match(/^\/v1\/payment-intents\/([^/]+)$/);
       if (intentMatch) {
         if (req.method !== 'GET') return sendError(res, 405, 'method_not_allowed', 'use GET');
-        const stored = store.getIntent(decodeURIComponent(intentMatch[1]));
+        let intentId;
+        try {
+          intentId = decodeURIComponent(intentMatch[1]);
+        } catch {
+          return sendError(res, 400, 'validation_error', 'malformed payment intent id');
+        }
+        const stored = store.getIntent(intentId);
         if (!stored) return sendError(res, 404, 'not_found', 'payment intent not found');
         const current = expireIfDue(stored, now());
         if (current !== stored) store.saveIntent(current);
@@ -133,7 +146,9 @@ export function createApp({ apiKey, store = new MemoryStore(), idempotency = new
     } catch (err) {
       if (err instanceof PaymentError) {
         const status = err.code === 'payload_too_large' ? 413
+          : err.code === 'unsupported_media_type' ? 415
           : err.code === 'idempotency_conflict' ? 409
+          : err.code === 'store_full' ? 503
           : 400;
         return sendError(res, status, err.code, err.message);
       }

@@ -29,10 +29,10 @@ npm test                          # includes contracts/test compile/ABI tests
 npm run check                     # tests + strict compile, as CI runs them
 ```
 
-Current output (2026-12-31): both contracts compile with 0 errors and
-0 warnings. `Stablecoin` is 5,238 bytes creation / 4,427 bytes deployed
-bytecode with 45 ABI entries; `ReserveAttestation` is 2,449 / 2,236 bytes
-with 19 ABI entries — both far under the EIP-170 deployed-code limit of
+Current output (2027-01-01): both contracts compile with 0 errors and
+0 warnings. `Stablecoin` is 5,288 bytes creation / 4,477 bytes deployed
+bytecode with 45 ABI entries; `ReserveAttestation` is 2,479 / 2,266 bytes
+with 20 ABI entries — both far under the EIP-170 deployed-code limit of
 24,576 bytes. CI (`.github/workflows/ci.yml`) runs the same checks on every
 push and pull request; it holds no secrets and never deploys.
 
@@ -51,7 +51,14 @@ next (see `docs/research/2026-12-31-contract-tooling.md`).
 - Frozen accounts can neither send nor receive, cannot be minted to, cannot
   gain new spending power via `approve`, and cannot move funds as spender
   under a pre-existing allowance (`transferFrom` checks the spender).
-  Revoking an allowance (`approve(spender, 0)`) stays allowed.
+  Revoking an allowance (`approve(spender, 0)`) stays allowed. A frozen
+  minter also cannot mint (day-3 hardening: the caller is an actor too, the
+  same principle as the frozen-spender fix; mirrored in `@parmint/core`).
+- `ReserveAttestation.publish` refuses a zero liabilities root, which
+  commits to nothing and can only be a mistake. `latestCoveragePpm` reverts
+  (checked arithmetic, fail-closed) for reserves above `uint256.max / 1e6`
+  rather than returning a wrapped ratio; a 512-bit `mulDiv` from an audited
+  library is the planned replacement if dependencies are ever introduced.
 - Pause blocks mint/burn/transfer/approve; freeze/unfreeze and role admin
   remain available during a pause for incident response.
 - Owner should be a multisig in any real deployment; minter/burner keys in

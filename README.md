@@ -6,7 +6,16 @@ hooks — the boring, critical plumbing between "we issued a token" and "we
 can prove it's backed, freeze what a court tells us to freeze, and reconcile
 every cent."
 
-**Status: testnet / research software. Unaudited. Not a licensed issuer.**
+**Status: v0.1.0 (2027-01-01) — testnet / research software. Unaudited.
+Not a licensed issuer. No mainnet, no real funds.**
+
+> ⚠️ **Read this first.** Parmint is unaudited research software. Do not
+> deploy it to mainnet, do not custody real funds with it, and do not treat
+> anything here as legal, regulatory, or financial advice. See
+> [What Parmint is not](#what-parmint-is-not) and
+> [Security & legal disclaimer](#security--legal-disclaimer). Release notes:
+> [docs/RELEASE-v0.1.0.md](docs/RELEASE-v0.1.0.md) ·
+> [CHANGELOG.md](CHANGELOG.md).
 
 ## What Parmint is
 
@@ -15,7 +24,11 @@ every cent."
 - **Core ledger** (`packages/core`) — a JavaScript mirror of issuance state:
   accounts, balances, mint/redeem/transfer, freeze/pause semantics.
 - **Payments** (`packages/payments`, `packages/sdk`, `apps/api`) — payment
-  intents, invoices, an idempotent API, signed webhooks, reconciliation.
+  intents, invoices, an idempotent API, signed webhooks, reconciliation, and
+  a reorg-aware settlement watcher over an injected RPC adapter (a mock in
+  tests; no chain is contacted by default).
+- **CLI + demo** (`apps/cli`, `examples/demo`) — a dependency-free CLI and a
+  self-checking end-to-end demo of the full loop below.
 - **Proof of reserves** (`packages/reserves`) — a Merkle sum-tree over
   account liabilities with per-account inclusion proofs, coverage checks
   (reserves ≥ liabilities), and a reserve attestation format.
@@ -76,7 +89,9 @@ and [docs/EXAMPLES.md](docs/EXAMPLES.md).
 
 ```bash
 npm ci                          # exact lockfile install
-npm test                        # JS suites + contract compile/ABI tests
+npm test                        # full test suite: JS packages + contract compile/ABI tests
+npm run demo                    # end-to-end demo (no network, no real funds)
+npm run cli -- --help           # CLI: demo, invoices, intents, reserves, compliance
 npm run compile:contracts       # compile contracts (0 errors, 0 warnings)
 npm run check                   # tests + strict compile, as CI runs them
 
@@ -111,6 +126,25 @@ const { decision, reasons } = await engine.evaluate({
 // decision: 'allow' | 'review' | 'block'
 ```
 
+## Repository layout
+
+| Path | What it is |
+|---|---|
+| `contracts/` | `Stablecoin.sol` (ERC-20, mint/burn roles, freeze, pause) and `ReserveAttestation.sol` (append-only attestation registry). Testnet only; nothing here deploys them. |
+| `packages/core` | JS ledger mirror of the token rules (accounts, balances, mint/redeem/transfer, freeze/pause). |
+| `packages/payments` | Payment intents, invoices, idempotency, signed webhooks, reconciliation, settlement watcher (injected RPC adapter). |
+| `packages/sdk` | Server-side client SDK for the payments API, incl. webhook verification. |
+| `packages/reserves` | Merkle sum-tree liabilities, inclusion proofs, coverage checks, reserve attestations. |
+| `packages/compliance` | Allow/block/frozen lists, limits, screening-provider interface (stub bundled — not real screening), hash-chained audit log. |
+| `apps/api` | Idempotent REST API (`node:http`, in-memory store; `PARMINT_API_KEY` via environment). |
+| `apps/cli` | Dependency-free CLI (`npm run cli -- --help`). |
+| `examples/demo` | Self-checking end-to-end demo (`npm run demo`). |
+| `scripts/` | Repo tooling (pinned-solc contract compilation). |
+| `docs/` | Architecture, compliance, getting started, examples, release notes, dated research notes. |
+| `PLAN.md` / `CHANGELOG.md` | The 3-day build plan / release history. |
+
+Each package and app has its own README with its exact API and commands.
+
 ## Security & legal disclaimer
 
 Parmint is provided "as is" under the MIT licence, without warranty. It is
@@ -126,9 +160,11 @@ research and testnet software:
   is complete. Real proof of reserves requires independent attestation/audit
   of the reserve accounts themselves.
 
-Found a vulnerability? Please open a GitHub issue marked `security` (do not
-include secrets or exploit details for anything touching real funds — there
-shouldn't be any).
+Found a vulnerability? Please do not open a public GitHub issue with
+exploit details. Use GitHub's private vulnerability reporting for this
+repository if it is available; otherwise contact the maintainer privately
+through their GitHub profile. Never include secrets, private keys, or
+details touching real funds — there shouldn't be any in this project.
 
 ## Roadmap
 
@@ -137,9 +173,13 @@ shouldn't be any).
 - [x] Day 2 (2026-12-31) — settlement watcher (mock RPC, reorg-aware), CLI,
       demo, examples, docs; contract compilation wired into tests + CI with
       pinned solc 0.8.26 (compile/ABI tests, warnings fail in CI)
-- [ ] Day 3 — hardening, property tests, v0.1.0 release
-- [ ] Later — EIP-712 permit, multi-chain adapters, reserve attestation
-      registry contract, formal verification of core invariants
+- [x] Day 3 (2027-01-01) — hardening, property/fuzz-style tests, docs,
+      CHANGELOG, v0.1.0 release notes
+- [ ] Later — EVM-level contract tests (unit/fuzz/invariant) and static
+      analysis, independent audit, EIP-712 permit / EIP-3009 evaluation,
+      multi-chain adapters, formal verification of core invariants. Mainnet
+      anything stays gated on legal review, reserve banking partners, and
+      audit — see [docs/RELEASE-v0.1.0.md](docs/RELEASE-v0.1.0.md).
 
 ## Licence
 
