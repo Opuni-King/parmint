@@ -1,4 +1,27 @@
 import { normalizeAmount } from './amounts.js';
+import { invalid } from './errors.js';
+
+const MAX_ENTRIES = 10_000;
+// Hex addresses compare case-insensitively, matching the settlement
+// watcher; other recipient strings are exact.
+const normalizeRecipient = (r) => (/^0x[0-9a-fA-F]+$/.test(r) ? r.toLowerCase() : r);
+
+function validateEntries(list, field, idField) {
+  if (!Array.isArray(list)) throw invalid(`${field} must be an array`);
+  if (list.length > MAX_ENTRIES) throw invalid(`${field} must have at most ${MAX_ENTRIES} entries`);
+  for (const e of list) {
+    if (!e || typeof e !== 'object' || Array.isArray(e)) throw invalid(`${field} entries must be objects`);
+    for (const f of [idField, 'asset', 'recipient']) {
+      if (typeof e[f] !== 'string' || e[f].length === 0 || e[f].length > 128 || /\s/.test(e[f])) {
+        throw invalid(`${field} entry ${f} must be a non-empty string without whitespace`);
+      }
+    }
+    if (e.reference !== undefined
+        && (typeof e.reference !== 'string' || e.reference.length === 0 || e.reference.length > 128)) {
+      throw invalid(`${field} entry reference must be a string of 1-128 characters`);
+    }
+  }
+}
 
 // Reconciliation matcher: compare expected payments (from payment intents /
 // invoices) against observed on-chain transfers.
@@ -13,8 +36,15 @@ import { normalizeAmount } from './amounts.js';
 // Each observed transfer matches at most one expected payment; extra copies
 // of an already-matched transfer are reported as duplicates.
 export function reconcile(expected, observed) {
-  const exp = expected.map((e) => ({ ...e, amount: normalizeAmount(e.amount), matched: false }));
-  const obs = observed.map((o) => ({ ...o, amount: normalizeAmount(o.amount), used: false }));
+  validateEntries(expected, 'expected', 'id');
+  validateEntries(observed, 'observed', 'txHash');
+  const seenIds = new Set();
+  for (const e of expected) {
+    if (seenIds.has(e.id)) throw invalid(`duplicate expected id: ${e.id}`);
+    seenIds.add(e.id);
+  }
+  const exp = expected.map((e) => ({ ...e, amount: normalizeAmount(e.amount), recipient: normalizeRecipient(e.recipient), matched: false }));
+  const obs = observed.map((o) => ({ ...o, amount: normalizeAmount(o.amount), recipient: normalizeRecipient(o.recipient), used: false }));
   const matched = [];
   const mismatches = [];
 

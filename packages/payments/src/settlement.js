@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { invalid, PaymentError } from './errors.js';
 import { normalizeAmount, parseAmount } from './amounts.js';
-import { transitionIntent, TERMINAL_STATUSES } from './intents.js';
+import { transitionIntent, TERMINAL_STATUSES, validatePaymentParams } from './intents.js';
 import { reconcile } from './reconciliation.js';
 
 // Settlement watcher (testnet/research only).
@@ -44,12 +44,19 @@ function toBlockNumber(value, field) {
 function validateTransfer(raw) {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw invalid('transfer must be an object');
   const { txHash, logIndex = 0, blockHash, asset, recipient, reference, chain, from, timestamp } = raw;
-  if (typeof txHash !== 'string' || txHash.length === 0) throw invalid('transfer.txHash must be a non-empty string');
+  if (typeof txHash !== 'string' || txHash.length === 0 || txHash.length > 128 || /\s/.test(txHash)) throw invalid('transfer.txHash must be a non-empty string');
   if (!Number.isSafeInteger(logIndex) || logIndex < 0) throw invalid('transfer.logIndex must be a non-negative integer');
-  if (typeof asset !== 'string' || asset.length === 0) throw invalid('transfer.asset must be a non-empty string');
-  if (typeof recipient !== 'string' || recipient.length === 0) throw invalid('transfer.recipient must be a non-empty string');
-  if (reference !== undefined && typeof reference !== 'string') throw invalid('transfer.reference must be a string');
-  if (chain !== undefined && typeof chain !== 'string') throw invalid('transfer.chain must be a string');
+  if (typeof asset !== 'string' || asset.length === 0 || asset.length > 12) throw invalid('transfer.asset must be a non-empty string');
+  if (typeof recipient !== 'string' || recipient.length === 0 || recipient.length > 128 || /\s/.test(recipient)) throw invalid('transfer.recipient must be a non-empty string');
+  if (reference !== undefined && (typeof reference !== 'string' || reference.length === 0 || reference.length > 128)) throw invalid('transfer.reference must be a string of 1-128 characters');
+  if (chain !== undefined && (typeof chain !== 'string' || chain.length === 0 || chain.length > 32)) throw invalid('transfer.chain must be a string');
+  if (blockHash !== undefined && (typeof blockHash !== 'string' || blockHash.length === 0 || blockHash.length > 128)) throw invalid('transfer.blockHash must be a string');
+  if (from !== undefined && (typeof from !== 'string' || from.length === 0 || from.length > 128 || /\s/.test(from))) throw invalid('transfer.from must be a string');
+  if (timestamp !== undefined
+      && !((typeof timestamp === 'number' && Number.isFinite(timestamp) && timestamp >= 0)
+        || (typeof timestamp === 'string' && !Number.isNaN(Date.parse(timestamp))))) {
+    throw invalid('transfer.timestamp must be unix seconds or an ISO timestamp');
+  }
   // Exact amount: decimal string -> minor units; floats are rejected here.
   const amount = normalizeAmount(raw.amount);
   return Object.freeze({
@@ -125,8 +132,17 @@ export class SettlementWatcher extends EventEmitter {
   // terminal intents are rejected. Re-watching the same id is a no-op that
   // returns the current snapshot.
   watch(intent) {
-    if (!intent || typeof intent !== 'object' || typeof intent.id !== 'string') {
+    if (!intent || typeof intent !== 'object' || typeof intent.id !== 'string' || intent.id.length === 0) {
       throw invalid('watch() requires a payment intent');
+    }
+    if (intent.status !== 'created' && intent.status !== 'pending' && !TERMINAL_STATUSES.has(intent.status)) {
+      throw invalid(`watch() requires a payment intent with a known status, got: ${intent.status}`);
+    }
+    // Re-validate the money fields so a hand-built or corrupted intent
+    // cannot wedge the poll loop later (e.g. settle throwing every poll).
+    validatePaymentParams(intent);
+    if (Number.isNaN(Date.parse(intent.expiresAt))) {
+      throw invalid('watch() requires an intent with a valid expiresAt');
     }
     const existing = this.#entries.get(intent.id);
     if (existing) return this.#snapshot(existing);

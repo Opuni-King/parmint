@@ -63,7 +63,16 @@ export function leafHash(accountId, balance, salt = '') {
 const EMPTY_LEAF_HASH = sha256Hex(EMPTY_DOMAIN);
 
 export function nodeHash(leftHash, rightHash, sum) {
-  return sha256Hex(`${NODE_DOMAIN}\0${leftHash}\0${rightHash}\0${toAmount(sum, 'sum').toString()}`);
+  for (const [label, hash] of [['leftHash', leftHash], ['rightHash', rightHash]]) {
+    if (typeof hash !== 'string' || !/^[0-9a-f]{64}$/.test(hash)) {
+      throw new TypeError(`${label} must be a sha256 hex string`);
+    }
+  }
+  const amount = toAmount(sum, 'sum');
+  // A negative node sum is exactly the hidden-liabilities attack a sum-tree
+  // exists to prevent; never commit to one.
+  if (amount < 0n) throw new RangeError('sum must not be negative');
+  return sha256Hex(`${NODE_DOMAIN}\0${leftHash}\0${rightHash}\0${amount.toString()}`);
 }
 
 function nextPowerOfTwo(n) {
@@ -126,6 +135,13 @@ export function buildLiabilitiesTree(accounts, options = {}) {
 }
 
 function freezeTree({ root, totalLiabilities, leaves, levels, entries }) {
+  // Deep-freeze the levels: a shallow Object.freeze(tree) would still let a
+  // caller rewrite node hashes/sums and corrupt every proof issued after.
+  for (const level of levels) {
+    for (const node of level) Object.freeze(node);
+    Object.freeze(level);
+  }
+  Object.freeze(levels);
   const indexByAccount = new Map(entries.map((e, i) => [e.accountId, i]));
   const tree = {
     rootHash: root.hash,
@@ -177,11 +193,42 @@ export function verifyProof(proof, expected = {}) {
   if (!proof || typeof proof !== 'object') return { valid: false, errors: ['proof must be an object'] };
   try {
     assertAccountId(proof.accountId);
+    if (proof.version !== undefined && proof.version !== 1) {
+      errors.push('version must be 1');
+    }
     const balance = toAmount(proof.balance, 'balance');
     if (balance < 0n) errors.push('balance must not be negative');
-    if (!Array.isArray(proof.siblings)) errors.push('siblings must be an array');
+    if (!Array.isArray(proof.siblings)) {
+      errors.push('siblings must be an array');
+    } else if (proof.siblings.length > 256) {
+      // 2^256 leaves is already beyond any real ledger; a longer path is a
+      // malformed/hostile proof, and hashing it would waste verifier CPU.
+      errors.push('siblings path is implausibly deep');
+    }
     if (typeof proof.rootHash !== 'string' || !/^[0-9a-f]{64}$/.test(proof.rootHash)) {
       errors.push('rootHash must be a sha256 hex string');
+    }
+    if (proof.leafIndex !== undefined && Array.isArray(proof.siblings)) {
+      // leafIndex is informational, but a proof that lies about it is
+      // misleading even if the hashes line up: its bits must match the
+      // sibling positions (bit i = 0 -> sibling on the right, 1 -> left)
+      // and it must fit within the tree depth the path implies.
+      if (!Number.isSafeInteger(proof.leafIndex) || proof.leafIndex < 0) {
+        errors.push('leafIndex must be a non-negative integer');
+      } else {
+        let rest = proof.leafIndex;
+        for (const sibling of proof.siblings) {
+          const expectedPosition = rest % 2 === 0 ? 'right' : 'left';
+          if (sibling?.position !== expectedPosition) {
+            errors.push('leafIndex is inconsistent with sibling positions');
+            break;
+          }
+          rest = Math.floor(rest / 2);
+        }
+        if (rest !== 0 && !errors.length) {
+          errors.push('leafIndex is outside the tree depth implied by siblings');
+        }
+      }
     }
     if (errors.length) return { valid: false, errors };
 
@@ -286,6 +333,9 @@ export const ATTESTATION_SCHEMA = Object.freeze({
       properties: {
         covered: { type: 'boolean' },
         ratioBps: { type: ['string', 'null'], pattern: '^\\d+$' },
+        // The threshold `covered` was judged against; without recording it a
+        // validator cannot reproduce the coverage claim.
+        minRatioBps: { type: 'string', pattern: '^\\d+$' },
       },
     },
     auditor: { type: 'string' },
@@ -327,13 +377,23 @@ export function createAttestation({
     }
     const amount = toAmount(item.amount, `reserves[${i}].amount`);
     if (amount < 0n) throw new RangeError(`reserves[${i}].amount must not be negative`);
-    return {
+    for (const field of ['custodian', 'accountRef']) {
+      if (item[field] !== undefined && typeof item[field] !== 'string') {
+        throw new TypeError(`reserves[${i}].${field} must be a string`);
+      }
+    }
+    return Object.freeze({
       asset: item.asset,
       amount: amount.toString(),
-      ...(item.custodian ? { custodian: String(item.custodian) } : {}),
-      ...(item.accountRef ? { accountRef: String(item.accountRef) } : {}),
-    };
+      ...(item.custodian ? { custodian: item.custodian } : {}),
+      ...(item.accountRef ? { accountRef: item.accountRef } : {}),
+    });
   });
+  for (const [field, value] of [['auditor', auditor], ['notes', notes]]) {
+    if (value !== undefined && typeof value !== 'string') {
+      throw new TypeError(`${field} must be a string`);
+    }
+  }
   const totalReserves = items.reduce((acc, i) => acc + BigInt(i.amount), 0n);
   const coverage = checkCoverage({ reserves: totalReserves, liabilities, minRatioBps });
 
@@ -342,18 +402,24 @@ export function createAttestation({
     issuer,
     asOf: asOfDate.toISOString(),
     currency,
-    reserves: items,
+    reserves: Object.freeze(items),
     totalReserves: totalReserves.toString(),
     liabilitiesRoot,
     totalLiabilities: liabilities.toString(),
-    coverage: {
+    coverage: Object.freeze({
       covered: coverage.covered,
       ratioBps: coverage.ratioBps === null ? null : coverage.ratioBps.toString(),
-    },
-    ...(auditor ? { auditor: String(auditor) } : {}),
-    ...(notes ? { notes: String(notes) } : {}),
+      // Record the threshold `covered` was judged against, or
+      // validateAttestation (defaulting to 100%) would reject attestations
+      // this function created with a stricter buffer requirement.
+      minRatioBps: coverage.minRatioBps.toString(),
+    }),
+    ...(auditor ? { auditor } : {}),
+    ...(notes ? { notes } : {}),
   };
   attestation.attestationId = sha256Hex(`parmint:attestation:v1\0${canonicalJson(attestation)}`);
+  // Deep-frozen above (items, reserves, coverage): a shallow freeze would let
+  // a caller rewrite a reserve amount after the attestationId was computed.
   return Object.freeze(attestation);
 }
 
@@ -366,8 +432,12 @@ export function validateAttestation(attestation) {
   const a = attestation;
   if (a.version !== 1) errors.push('version must be 1');
   if (typeof a.issuer !== 'string' || !a.issuer) errors.push('issuer is required');
-  if (Number.isNaN(new Date(a.asOf).getTime())) errors.push('asOf must be a valid date/time');
-  if (!/^[A-Z]{3}$/.test(a.currency ?? '')) errors.push('currency must be a 3-letter ISO code');
+  if (typeof a.asOf !== 'string' || Number.isNaN(new Date(a.asOf).getTime())) {
+    errors.push('asOf must be a valid date/time string');
+  }
+  if (typeof a.currency !== 'string' || !/^[A-Z]{3}$/.test(a.currency)) {
+    errors.push('currency must be a 3-letter ISO code');
+  }
   if (typeof a.liabilitiesRoot !== 'string' || !/^[0-9a-f]{64}$/.test(a.liabilitiesRoot)) {
     errors.push('liabilitiesRoot must be a sha256 hex string');
   }
@@ -377,6 +447,11 @@ export function validateAttestation(attestation) {
       if (!item || typeof item.asset !== 'string' || !item.asset) {
         throw new TypeError(`reserves[${i}].asset is required`);
       }
+      for (const field of ['custodian', 'accountRef']) {
+        if (item[field] !== undefined && typeof item[field] !== 'string') {
+          throw new TypeError(`reserves[${i}].${field} must be a string`);
+        }
+      }
       const amount = toAmount(item.amount, `reserves[${i}].amount`);
       if (amount < 0n) throw new RangeError(`reserves[${i}].amount must not be negative`);
       return acc + amount;
@@ -385,7 +460,13 @@ export function validateAttestation(attestation) {
       errors.push('totalReserves does not equal the sum of reserve items');
     }
     const liabilities = toAmount(a.totalLiabilities, 'totalLiabilities');
-    const coverage = checkCoverage({ reserves: sum, liabilities });
+    // Judge coverage against the threshold recorded in the attestation
+    // (attestations predating that field were judged at 100%).
+    const coverage = checkCoverage({
+      reserves: sum,
+      liabilities,
+      minRatioBps: a.coverage?.minRatioBps ?? 10000,
+    });
     if (a.coverage?.covered !== coverage.covered) errors.push('coverage.covered is inconsistent');
     const ratio = coverage.ratioBps === null ? null : coverage.ratioBps.toString();
     if ((a.coverage?.ratioBps ?? null) !== ratio) errors.push('coverage.ratioBps is inconsistent');
@@ -393,9 +474,16 @@ export function validateAttestation(attestation) {
     errors.push(err.message);
   }
   if (a.attestationId !== undefined) {
-    const { attestationId, ...rest } = a;
-    const expected = sha256Hex(`parmint:attestation:v1\0${canonicalJson(rest)}`);
-    if (attestationId !== expected) errors.push('attestationId does not match contents');
+    // A validator must report hostile input, never throw on it: contents
+    // containing bigint/circular values cannot be canonicalised, which is
+    // itself proof the attestationId cannot match.
+    try {
+      const { attestationId, ...rest } = a;
+      const expected = sha256Hex(`parmint:attestation:v1\0${canonicalJson(rest)}`);
+      if (attestationId !== expected) errors.push('attestationId does not match contents');
+    } catch {
+      errors.push('attestation contents cannot be canonicalised');
+    }
   }
   return { valid: errors.length === 0, errors };
 }
